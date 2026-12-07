@@ -28,11 +28,19 @@ button:disabled{opacity:.35;cursor:default}button:focus-visible,input:focus-visi
 // 앱(웹뷰) 안에서 열리면 앱 모드: 머리말·복사 버튼을 숨기고 '앱에 넣기'로 결과를 넘깁니다
 window.IN_APP = !!window.ReactNativeWebView || /[?&]app=1/.test(location.search);
 if (window.IN_APP) { document.documentElement.classList.add('app'); document.documentElement.dataset.theme = 'light'; }
+document.addEventListener('DOMContentLoaded', () => { if (window.IN_APP) document.getElementById('status').textContent = '처음엔 1분쯤 걸려요'; });
 </script>
 <style>
 html.app .top,html.app #copyText,html.app #copyCsv,html.app details{display:none}
 html.app .band{padding:20px 20px}html.app .drop{margin-top:0}
 html:not(.app) #toApp{display:none}
+.ico{display:none;width:48px;height:48px}
+html.app .drop{flex-direction:column;justify-content:center;text-align:center;gap:10px;padding:32px 20px;border-color:var(--ink);border-style:solid;border-width:1px}
+html.app .ico{display:block;width:56px;height:56px;padding:12px;border-radius:18px;background:var(--mint);color:#111;box-sizing:content-box}
+html.app .drop .btn,html.app #dropSub,html.app .steps{display:none!important}
+html.app:not(.done) .work,html.app:not(.done) #toApp{display:none}
+html.app.done .drop{flex-direction:row;flex-wrap:nowrap;align-items:center;padding:14px 18px;justify-content:flex-start;text-align:start}html.app.done .ico{width:28px;height:28px;padding:8px;border-radius:12px}html.app.done #dropTitle{font-size:0}html.app.done #dropTitle::after{content:'다른 스크린샷 고르기';font-size:16px}
+html.app #dropTitle{font-size:18px}
 html.app #toApp{position:fixed;left:20px;right:20px;bottom:calc(16px + env(safe-area-inset-bottom));height:56px;z-index:5}html.app body{padding-bottom:96px}
 .top{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-end;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:24px}
 .drop{margin-top:24px;border:1.5px dashed var(--line);border-radius:24px;padding:28px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
@@ -51,6 +59,7 @@ html.app #toApp{position:fixed;left:20px;right:20px;bottom:calc(16px + env(safe-
     <span class="small">실험판 · Do.minute plan 앱과 별도</span>
   </div>
   <label class="drop" id="drop">
+    <svg class="ico" viewBox="0 0 48 48" aria-hidden="true"><rect x="7" y="9" width="34" height="30" rx="7" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="17" cy="19" r="3.4" fill="currentColor"/><path d="M9 36l10-10 7 7 5-5 9 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>
     <div><strong id="dropTitle">스크린샷 고르기</strong><div class="small" id="dropSub">PNG · JPG · 화면 전체 캡처 그대로 올려도 돼요</div></div>
     <span class="btn" style="display:inline-flex;align-items:center">이미지 선택</span>
     <input id="file" type="file" accept="image/*" hidden>
@@ -377,7 +386,8 @@ async function run(file) {
       title: mostCommon(m.titles), days: [...m.days].sort().map((i) => DAYS[i]).join(''), time: `${m.start}-${m.end}`, room: mostCommon(m.rooms),
       unsure: m.unsure || new Set(m.titles).size > 1 || new Set(m.rooms.filter(Boolean)).size > 1, timeUnsure: m.timeUnsure,
     }));
-    renderRows(); setBar(1); setStep(5, `수업 ${classes.length}개를 찾았어요. 표에서 확인하고 고쳐 주세요.`);
+    document.documentElement.classList.add('done');
+    renderRows(); setBar(1); setStep(5, window.IN_APP ? `수업 ${classes.length}개 · 점선은 한 번 확인해 주세요` : `수업 ${classes.length}개를 찾았어요. 표에서 확인하고 고쳐 주세요.`);
     $('geo').textContent = `요일 ${g.days.length}열 · ${startHour}시 시작${hourGuessed ? '(추정)' : ''} · 1시간 = ${g.step}px`;
     $('debug').textContent = JSON.stringify({ size: [g.W, g.H], background: g.bg, timeColumn: g.tcol, dayColumns: g.days, gridTop: g.gridTop, gridBottom: g.gridBot, hourPx: g.step, startHour, blocks: blocks.length }, null, 1);
   } catch (err) {
