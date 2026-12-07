@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시간표 스크린샷 인식</title>
+<meta name="claude:search" content="시간표 앱 스크린샷을 올리면 요일·시간·강의명·강의실을 찾아 표로 정리해 주는 실험 도구입니다. 칸 위치로 시간을 계산하고 글자는 브라우저 안에서 읽으며, 결과를 고친 뒤 텍스트나 CSV로 복사합니다. 흰 바탕에 검정 글자, 민트 강조색의 미니멀한 화면입니다.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.css">
+<style>
+/* VOICE: 조용하고 정확한 실험 도구. IDEA: 시간표 위에 투명 자를 대고 칸을 재는 측정기.
+   PICTURE: 올린 스크린샷 위에 찾은 블록을 민트 테두리로 겹쳐 보여줌. COLOUR: 흰 바탕·검정 글자·민트 하나, 불확실은 점선.
+   TYPE: Pretendard 한 가지, 크기와 굵기로만 위계. LAYOUT: 한 열 → 넓으면 이미지 | 결과 두 열. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#111,#f4f4f4);--mint:#0BD4C0;--line:light-dark(rgba(17,17,17,.12),rgba(255,255,255,.14));--soft:light-dark(rgba(17,17,17,.6),rgba(255,255,255,.6))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Pretendard,"Apple SD Gothic Neo",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.1;font-weight:500;margin:0 0 10px;letter-spacing:-.02em;text-wrap:balance}
+.lede{color:var(--soft);margin:0;max-width:62ch}.small{font-size:13px;color:var(--soft)}
+button,.btn{font:600 15px Pretendard,sans-serif;height:48px;padding:0 22px;border-radius:999px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+button.primary{background:var(--ink);color:var(--bg)}button.brand{background:var(--mint);border-color:var(--mint);color:#111}
+button:disabled{opacity:.35;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<script>
+// 앱(웹뷰) 안에서 열리면 앱 모드: 머리말·복사 버튼을 숨기고 '앱에 넣기'로 결과를 넘깁니다
+window.IN_APP = !!window.ReactNativeWebView || /[?&]app=1/.test(location.search);
+if (window.IN_APP) { document.documentElement.classList.add('app'); document.documentElement.dataset.theme = 'light'; }
+</script>
+<style>
+html.app .top,html.app #copyText,html.app #copyCsv,html.app details{display:none}
+html.app .band{padding:20px 20px}html.app .drop{margin-top:0}
+html:not(.app) #toApp{display:none}
+html.app #toApp{position:fixed;left:20px;right:20px;bottom:calc(16px + env(safe-area-inset-bottom));height:56px;z-index:5}html.app body{padding-bottom:96px}
+.top{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-end;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:24px}
+.drop{margin-top:24px;border:1.5px dashed var(--line);border-radius:24px;padding:28px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
+.drop.over{border-color:var(--mint)}
+.steps{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:16px}
+.step{font-size:14px;color:var(--soft);display:flex;gap:8px;align-items:center}.step i{width:8px;height:8px;border-radius:50%;border:1px solid currentColor}
+.step.on{color:var(--ink)}.step.on i{background:var(--mint);border-color:var(--mint)}.step.done i{background:var(--ink);border-color:var(--ink)}
+.bar{height:2px;background:var(--line);margin-top:14px;border-radius:1px;overflow:hidden}.bar>b{display:block;height:2px;width:0;background:var(--mint);transition:width .3s}
+</style>
+<section class="band">
+  <div class="top">
+    <div>
+      <h1>시간표 스크린샷 인식</h1>
+      <p class="lede">에브리타임 같은 시간표 화면을 올리면 칸 위치로 요일과 시간을, 글자 인식으로 강의명과 강의실을 찾아요. 이미지는 이 브라우저 안에서만 처리되고 어디에도 보내지 않아요.</p>
+    </div>
+    <span class="small">실험판 · Do.minute plan 앱과 별도</span>
+  </div>
+  <label class="drop" id="drop">
+    <div><strong id="dropTitle">스크린샷 고르기</strong><div class="small" id="dropSub">PNG · JPG · 화면 전체 캡처 그대로 올려도 돼요</div></div>
+    <span class="btn" style="display:inline-flex;align-items:center">이미지 선택</span>
+    <input id="file" type="file" accept="image/*" hidden>
+  </label>
+  <div class="steps" id="steps"></div>
+  <div class="bar"><b id="bar"></b></div>
+  <p class="small" id="status" role="status">처음 한 번은 글자 인식 데이터(약 10MB)를 불러와요. 칸이 많으면 1분쯤 걸려요.</p>
+</section>
+
+<style>
+.work{display:grid;gap:32px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.work{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
+.shot{position:relative;border-radius:20px;overflow:hidden;border:1px solid var(--line);background:var(--line);min-height:240px}
+.shot canvas{display:block;width:100%;height:auto}
+.empty{padding:48px 20px;text-align:center;color:var(--soft)}
+table{width:100%;border-collapse:collapse}th{font:600 12px Pretendard;letter-spacing:.02em;text-align:start;color:var(--soft);padding:8px 6px;border-bottom:1px solid var(--line)}
+td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
+td input{width:100%;font:16px Pretendard,sans-serif;color:var(--ink);background:transparent;border:0;border-bottom:1px solid transparent;padding:6px 2px}
+td input:hover{border-bottom-color:var(--line)}
+tr.unsure td input.flag{border-bottom:1px dashed var(--ink)}
+.chip{display:inline-block;font-size:12px;border:1px dashed var(--ink);border-radius:999px;padding:2px 8px;white-space:nowrap}
+td.x{width:44px}td.x button{width:36px;height:36px;padding:0;border:0;font-size:18px}
+.out{margin-top:28px;display:grid;gap:12px}
+textarea{width:100%;min-height:150px;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:16px;padding:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+details{margin-top:24px}summary{cursor:pointer;color:var(--soft);font-size:14px}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6em}.stack td::before{content:attr(data-l);float:inline-start;width:5.5em;margin-inline-start:-6em;color:var(--soft);font-size:13px;padding-top:8px}.stack td.x{padding-inline-start:0}}
+</style>
+<section class="band" style="padding-top:0">
+  <div class="work">
+    <div>
+      <div class="shot" id="shot"><div class="empty" id="shotEmpty">올린 스크린샷 위에 찾은 수업 칸이 표시돼요</div><canvas id="view" hidden></canvas></div>
+      <p class="small" id="geo"></p>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between">
+        <strong id="count">찾은 수업 없음</strong>
+        <button id="add" type="button">+ 수업 추가</button>
+      </div>
+      <table class="stack" id="tbl">
+        <thead><tr><th>강의명</th><th style="width:16%">요일</th><th style="width:24%">시간</th><th style="width:24%">강의실</th><th></th></tr></thead>
+        <tbody id="rows"><tr><td colspan="5" class="small" style="padding:18px 6px">아직 결과가 없어요.</td></tr></tbody>
+      </table>
+      <p class="small">점선 칸은 인식이 불확실한 부분이에요. 눌러서 바로 고칠 수 있어요.</p>
+      <div class="out">
+        <div class="row" style="justify-content:space-between">
+          <strong>앱에 붙여넣을 텍스트</strong>
+          <div class="row"><button id="copyText" class="brand" type="button" disabled>텍스트 복사</button><button id="copyCsv" type="button" disabled>CSV 복사</button><button id="toApp" class="primary" type="button" disabled>앱에 넣기</button></div>
+        </div>
+        <textarea id="outText" readonly placeholder="결과가 여기에 한 줄씩 정리돼요"></textarea>
+        <p class="small">Do.minute plan → 설정 → 시간표 가져오기 → 텍스트 붙여넣기에 그대로 넣으면 돼요.</p>
+      </div>
+    </div>
+  </div>
+  <details><summary>찾은 격자 정보</summary><pre class="small" id="debug" style="white-space:pre-wrap"></pre></details>
+</section>
+
+<script src="tesseract.min.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const STEPS = ['격자 찾기', '시작 시각 읽기', '수업 칸 찾기', '글자 읽기', '정리'];
+let stepIdx = -1;
+const renderSteps = () => { $('steps').innerHTML = STEPS.map((t, i) => `<span class="step ${i < stepIdx ? 'done' : i === stepIdx ? 'on' : ''}"><i></i>${t}</span>`).join(''); };
+const setStep = (i, msg) => { stepIdx = i; renderSteps(); if (msg) $('status').textContent = msg; };
+const setBar = (p) => { $('bar').style.width = `${Math.round(p * 100)}%`; };
+renderSteps();
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
+
+/* ── 글자 인식 엔진 (이 페이지 파일에서만 불러옴) ── */
+let korW = null, engW = null, mixW = null;
+const abs = (p) => new URL(p, location.href).href;
+// 인식 데이터는 이 페이지의 lang/*.js 에 들어 있고, worker-wrap.js 가 넘겨줘요 (외부 서버에서 받지 않음)
+async function workers() {
+  if (mixW) return;
+  const opts = (label) => ({
+    workerPath: abs('worker-wrap.js'), corePath: abs('core/'), langPath: abs('lang'), workerBlobURL: false, cacheMethod: 'none', gzip: true,
+    logger: (m) => { if (m.status && typeof m.progress === 'number') { $('status').textContent = `${label}: ${m.status} ${Math.round(m.progress * 100)}%`; } },
+  });
+  $('status').textContent = '한글 인식 데이터를 불러오는 중…';
+  mixW = await Tesseract.createWorker('kor+eng', 1, opts('한글·영문 인식 준비'));
+  await mixW.setParameters({ tessedit_pageseg_mode: '7' });
+  korW = await Tesseract.createWorker('kor', 1, opts('한글 인식 준비'));
+  await korW.setParameters({ tessedit_pageseg_mode: '7' });
+  $('status').textContent = '영문 인식 데이터를 불러오는 중…';
+  engW = await Tesseract.createWorker('eng', 1, opts('영문 인식 준비'));
+}
+
+/* ── 1. 격자 찾기: 색 블록 · 세로선 · 가로선 ── */
+function analyse(img) {
+  const W = img.width, H = img.height, d = img.data;
+  const lum = new Float32Array(W * H), colr = new Uint8Array(W * H);
+  for (let i = 0, p = 0; i < W * H; i++, p += 4) {
+    const r = d[p], g = d[p + 1], b = d[p + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    lum[i] = (r + g + b) / 3; colr[i] = mx > 90 && (mx - mn) / Math.max(mx, 1) > 0.22 ? 1 : 0;
+  }
+  const rowCol = (y) => { let c = 0; for (let x = 0; x < W; x++) c += colr[y * W + x]; return c; };
+  let cy0 = -1, cy1 = -1; const minC = Math.max(12, W * 0.017);
+  for (let y = 0; y < H; y++) if (rowCol(y) > minC) { if (cy0 < 0) cy0 = y; cy1 = y; }
+  if (cy0 < 0) throw new Error('색이 칠해진 수업 칸을 찾지 못했어요.');
+  const hist = new Uint32Array(256);
+  for (let y = cy0; y <= cy1; y += 2) for (let x = 0; x < W; x += 2) { const i = y * W + x; if (!colr[i]) hist[Math.round(lum[i])]++; }
+  const bg = hist.indexOf(Math.max(...hist));
+  const isLine = (i) => { const df = Math.abs(lum[i] - bg); return !colr[i] && df > 6 && df < 90; };
+  const cluster = (idx) => { const out = []; let cur = []; for (const v of idx) { if (cur.length && v - cur[cur.length - 1] > 2) { out.push(Math.round(cur.reduce((a, b) => a + b) / cur.length)); cur = []; } cur.push(v); } if (cur.length) out.push(Math.round(cur.reduce((a, b) => a + b) / cur.length)); return out; };
+  const vc = []; for (let x = 0; x < W; x++) { let c = 0; for (let y = cy0; y <= cy1; y++) c += isLine(y * W + x) ? 1 : 0; if (c / (cy1 - cy0 + 1) > 0.35) vc.push(x); }
+  const vlines = cluster(vc);
+  if (vlines.length < 3) throw new Error('시간표 격자(세로선)를 찾지 못했어요.');
+  const widths = vlines.slice(1).map((v, i) => v - vlines[i]); const cw = [...widths].sort((a, b) => a - b)[Math.floor(widths.length / 2)];
+  let k = 0; while (k < widths.length && widths[k] < 0.6 * cw) k++;
+  const days = []; for (let i = k; i < vlines.length - 1; i++) days.push([vlines[i], vlines[i + 1]]);
+  const tcol = k > 0 ? [vlines[0], vlines[k]] : [0, vlines[0]];
+  const xb = k > 0 ? vlines[k] : vlines[0];
+  let best = [0, 0], st = -1;
+  for (let y = 0; y <= H; y++) { const on = y < H && (isLine(y * W + xb) || isLine(y * W + xb - 1) || isLine(y * W + xb + 1)); if (on && st < 0) st = y; if (!on && st >= 0) { if (y - st > best[1] - best[0]) best = [st, y]; st = -1; } }
+  const [outerTop, outerBot] = best;
+  const dx0 = days[0][0], dx1 = days[days.length - 1][1];
+  const hc = []; for (let y = outerTop - 3; y <= outerBot + 3; y++) { if (y < 0 || y >= H) continue; let c = 0; for (let x = dx0; x < dx1; x++) c += isLine(y * W + x) ? 1 : 0; if (c / (dx1 - dx0) > 0.35) hc.push(y); }
+  const hl = cluster(hc);
+  const diffs = hl.slice(1).map((v, i) => v - hl[i]).filter((v) => v > 40 && v < cw * 1.2).sort((a, b) => a - b);
+  if (!diffs.length) throw new Error('1시간 간격(가로선)을 찾지 못했어요.');
+  const step = diffs[Math.floor(diffs.length / 2)];
+  const gridTop = hl.find((y) => y > outerTop + 15) ?? outerTop;
+  return { W, H, d, colr, bg, days, tcol, gridTop, gridBot: outerBot, step };
+}
+
+/* ── 이진화 캔버스: 칸 바탕색과 많이 다른 픽셀(글자)만 검정으로 ── */
+function binCanvas(g, x0, y0, x1, y1, scale = 2, thr = 110, invertDark = false) {
+  const w = x1 - x0, h = y1 - y0, rs = [], gs = [], bs = [];
+  for (let y = y0; y < y1; y += 3) for (let x = x0; x < x1; x += 3) { const p = (y * g.W + x) * 4; rs.push(g.d[p]); gs.push(g.d[p + 1]); bs.push(g.d[p + 2]); }
+  const med = (a) => a.sort((m, n) => m - n)[a.length >> 1]; const mr = med(rs), mg = med(gs), mb = med(bs);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const cx = c.getContext('2d'); const id = cx.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = ((y + y0) * g.W + x + x0) * 4, q = (y * w + x) * 4;
+    const dist = Math.abs(g.d[p] - mr) + Math.abs(g.d[p + 1] - mg) + Math.abs(g.d[p + 2] - mb);
+    const v = dist > thr ? 0 : 255; id.data[q] = id.data[q + 1] = id.data[q + 2] = invertDark ? 255 - v : v; id.data[q + 3] = 255;
+  }
+  cx.putImageData(id, 0, 0);
+  const out = document.createElement('canvas'); out.width = w * scale + 40; out.height = h * scale + 40; const ox = out.getContext('2d');
+  ox.fillStyle = '#fff'; ox.fillRect(0, 0, out.width, out.height); ox.imageSmoothingQuality = 'high'; ox.drawImage(c, 20, 20, w * scale, h * scale);
+  return out;
+}
+
+/* ── 3. 수업 칸 찾기: 요일 열마다 같은 색이 이어지는 구간 ── */
+function findBlocks(g) {
+  const blocks = [];
+  g.days.forEach(([x0, x1], di) => {
+    const a = x0 + 4, b = x1 - 3, w = b - a;
+    const rowColor = (y) => { let n = 0, r = 0, gg = 0, bb = 0; for (let x = a; x < b; x++) { const i = y * g.W + x; if (g.colr[i]) { n++; const p = i * 4; r += g.d[p]; gg += g.d[p + 1]; bb += g.d[p + 2]; } } return n / w > 0.2 ? [r / n, gg / n, bb / n] : null; };
+    let y = g.gridTop;
+    while (y < g.gridBot) {
+      let c0 = rowColor(y); if (!c0) { y++; continue; }
+      const ys = y;
+      while (y < g.gridBot) { const c = rowColor(y); if (!c || Math.abs(c[0] - c0[0]) + Math.abs(c[1] - c0[1]) + Math.abs(c[2] - c0[2]) > 60) break; y++; }
+      if (y - ys > g.step * 0.25) blocks.push({ day: di, x0, x1, y0: ys, y1: y, cut: y >= g.gridBot - 3 });
+    }
+  });
+  return blocks;
+}
+
+/* ── 4. 글자 읽기: 칸 안을 줄(띠) 단위로 나눠 한 줄씩 읽기 ──
+   굵고 큰 줄 = 강의명, 작은 줄 = 강의실, 더 작은 마지막 줄 = 강의실이 넘친 끝 글자 */
+const BAD = /[^가-힣A-Za-z0-9 ()&,./·:\-]/g;
+const OKSHORT = new Set(['AI', 'UX', 'UI', 'IT', 'VR', 'AR', '2D', '3D', 'LAB', 'PR']);
+// 시간표에 자주 나오는 낱말의 흔한 오인식만 고칩니다 (사용자가 표에서 최종 확인)
+const FIXES = [[/센더/g, '센터'], [/생성형\s?시/g, '생성형AI'], [/\bDesigh\b/g, 'Design'], [/([a-z])(Arts|Design|Practice)\b/g, '$1 $2'], [/문화의이해/g, '문화의 이해']];
+const polish = (t) => FIXES.reduce((x, [r, v]) => x.replace(r, v), t);
+const norm = (t) => t.replace(/\bAl\b/g, 'AI').replace(/}/g, ')').replace(/{/g, '(');
+function score(t) {
+  if (!t.trim()) return 99;
+  let g = (t.match(BAD) || []).length * 2;
+  g += (t.match(/[가-힣][A-Za-z]|[A-Za-z][가-힣]/g) || []).length;
+  g += (t.match(/[ㄱ-ㅎㅏ-ㅣ]/g) || []).length * 2;
+  if (/[가-힣]/.test(t)) {               // 한글 줄 가운데 뜬금없는 1~2글자 영문은 감점 (줄 처음·끝 조각은 제외)
+    const ws = t.split(/\s+/);
+    ws.forEach((w, i) => { if (i > 0 && i < ws.length - 1 && /^[A-Za-z]{1,2}$/.test(w) && !OKSHORT.has(w)) g += 2; });
+  }
+  return g;
+}
+function similar(a, b) {
+  if (a === b) return true;
+  const m = a.length, n = b.length; if (!m || !n) return false;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[n] <= Math.max(2, Math.floor(Math.max(m, n) * 0.12));
+}
+function fixCode(code) {
+  if (!code) return code;
+  const head = code[0], m = code.slice(1).match(/^(.*?)([A-D]?)$/);
+  const map = { S: '5', O: '0', o: '0', I: '1', l: '1', Z: '2', G: '6', B: '8' };
+  return head + m[1].replace(/[SOoIlZGB]/g, (c) => map[c]) + m[2];
+}
+function textMask(g, x0, y0, x1, y1) {
+  const w = x1 - x0, h = y1 - y0, rs = [], gs = [], bs = [];
+  for (let y = y0; y < y1; y += 3) for (let x = x0; x < x1; x += 3) { const p = (y * g.W + x) * 4; rs.push(g.d[p]); gs.push(g.d[p + 1]); bs.push(g.d[p + 2]); }
+  const med = (a) => a.sort((m, n) => m - n)[a.length >> 1]; const mr = med(rs), mg = med(gs), mb = med(bs);
+  const m = new Uint8Array(w * h), r = Math.round(g.step * 0.18);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (y > h - r && (x < r || x > w - r)) continue; // 칸 아래 둥근 모서리 제외
+    const p = ((y + y0) * g.W + x + x0) * 4;
+    if (Math.abs(g.d[p] - mr) + Math.abs(g.d[p + 1] - mg) + Math.abs(g.d[p + 2] - mb) > 110) m[y * w + x] = 1;
+  }
+  return { m, w, h };
+}
+function bandsOf(t, minH) {
+  const out = []; let st = -1;
+  for (let y = 0; y <= t.h; y++) {
+    let on = false; if (y < t.h) for (let x = 0; x < t.w; x++) if (t.m[y * t.w + x]) { on = true; break; }
+    if (on && st < 0) st = y;
+    if (!on && st >= 0) { if (y - st >= minH) out.push([st, y]); st = -1; }
+  }
+  return out;
+}
+function bandCanvas(t, s, e, scale = 3) {
+  const y0 = Math.max(0, s - 3), y1 = Math.min(t.h, e + 3);
+  let x0 = t.w, x1 = 0;
+  for (let y = y0; y < y1; y++) for (let x = 0; x < t.w; x++) if (t.m[y * t.w + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+  x0 = Math.max(0, x0 - 4); x1 = Math.min(t.w, x1 + 5);
+  const w = x1 - x0, h = y1 - y0, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const cx = c.getContext('2d'), id = cx.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = t.m[(y + y0) * t.w + x + x0] ? 0 : 255, q = (y * w + x) * 4; id.data[q] = id.data[q + 1] = id.data[q + 2] = v; id.data[q + 3] = 255; }
+  cx.putImageData(id, 0, 0);
+  const out = document.createElement('canvas'); out.width = w * scale + 40; out.height = h * scale + 40;
+  const ox = out.getContext('2d'); ox.fillStyle = '#fff'; ox.fillRect(0, 0, out.width, out.height); ox.imageSmoothingQuality = 'high'; ox.drawImage(c, 20, 20, w * scale, h * scale);
+  return out;
+}
+const txt = async (w, c) => (await w.recognize(c)).data.text.replace(/\n/g, ' ').trim();
+async function readBlock(g, blk) {
+  const t = textMask(g, blk.x0 + 3, blk.y0, blk.x1 - 2, blk.y1);
+  const L = [];
+  for (const [s, e] of bandsOf(t, Math.max(4, Math.round(g.step * 0.045)))) {
+    const c = bandCanvas(t, s, e);
+    const a = norm(await txt(mixW, c)), b = norm(await txt(korW, c));
+    // 한글·영문 혼합 판독(a)이 깨끗한 영문 줄이면 그대로, 아니면 감점이 적은 쪽
+    const cleanLatin = !/[가-힣]/.test(a) && (a.match(/[A-Za-z]/g) || []).length >= 3 && !(a.match(BAD) || []).length;
+    const pick = cleanLatin || score(a) <= score(b) ? a : b;
+    L.push({ h: e - s, c, k: pick, sc: Math.min(score(a), score(b)) });
+  }
+  let i = L.length; while (i > 0 && L[i - 1].h <= g.step * 0.175) i--;
+  const cont = L.slice(i), core = L.slice(0, i);
+  core.forEach((l) => { l.k = l.k.replace(/ㆍ/g, '·'); });
+  const startsHan = (k) => /^[가-힣]/.test(k.trim().replace(/^[^가-힣A-Za-z0-9(]+/, ''));
+  let j = core.length; while (j > 1 && core[j - 1].h <= g.step * 0.225 && startsHan(core[j - 1].k)) j--;
+  const titleL = core.slice(0, j), roomL = core.slice(j);
+  let title = '', unsure = false;
+  await engW.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-()/&,. ', preserve_interword_spaces: '1' });
+  for (const l of titleL) {
+    let k = l.k.replace(/([가-힣])\s*[:\-]\s*(?=[가-힣])/g, '$1·');
+    if (/^[^가-힣A-Za-z0-9(]+\s*-/.test(k)) {
+      const pe = (await txt(engW, l.c)).match(/^\s*([A-Za-z]{1,3})\s*-/);
+      if (pe) k = `${pe[1].toUpperCase()}-${k.replace(/^[^가-힣A-Za-z0-9(]+\s*-\s*/, '')}`;
+    }
+    const sp = title && (k.startsWith('(') || (/[가-힣]$/.test(title) && /^[A-Za-z]/.test(k)));
+    title += (sp ? ' ' : '') + k;
+    if (l.sc > 0) unsure = true;
+  }
+  let room = '';
+  if (roomL.length) {
+    const kt = roomL.map((r) => r.k.replace(/\s/g, '').replace(/^[^가-힣A-Za-z0-9(]+/, '')).join('');
+    room = kt;
+    if (roomL.length === 1) {
+      const e = (await txt(engW, roomL[0].c)).replace(/\s/g, '');
+      const me = e.match(/(\d?)-([A-Za-z]?[0-9SOIlZG]+[A-Za-z]?)$/), hb = kt.match(/^[가-힣]+/);
+      if (me && hb) {
+        // 건물 번호(예: 예술대학'1')를 영문 판독이 놓치면 한글 판독의 숫자 개수로 보충
+        let bd = me[1]; const code = fixCode(me[2]);
+        const kd = kt.slice(hb[0].length).replace(/[^0-9A-Za-z]/g, '');
+        if (!bd && /^\d/.test(kd) && kd.length > code.length) bd = kd[0];
+        room = `${hb[0]}${bd}-${code}`;
+      } else unsure = true;
+    }
+    await engW.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' });
+    for (const c of cont) {
+      let ch = '';
+      for (const ps of ['10', '8', '7']) { await engW.setParameters({ tessedit_pageseg_mode: ps }); ch = await txt(engW, c.c); if (ch) break; }
+      room += ch.replace(/\s/g, '');
+    }
+  }
+  return { title: polish(title.trim()), room: polish(room.replace(/}/g, ')').replace(/{/g, '(')), unsure };
+}
+
+/* ── 실행 ── */
+let classes = [], geo = null;
+const clock = (h) => { const m = Math.round(h * 12) * 5; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+async function run(file) {
+  try {
+    $('dropTitle').textContent = file.name; setBar(0.02); classes = []; renderRows();
+    const bmp = await createImageBitmap(file);
+    const c = $('view'); c.width = bmp.width; c.height = bmp.height; const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bmp, 0, 0);
+    c.hidden = false; $('shotEmpty').hidden = true;
+    setStep(0, '격자를 찾는 중…');
+    await new Promise((r) => setTimeout(r, 30));
+    const g = analyse(cx.getImageData(0, 0, c.width, c.height)); geo = g; setBar(0.15);
+    setStep(1, '글자 인식 엔진을 준비하는 중… (처음 한 번만)');
+    await workers(); setBar(0.35);
+    await engW.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789' });
+    const hc = binCanvas(g, g.tcol[0] + 2, g.gridTop + 2, g.tcol[1] - 2, g.gridTop + Math.round(g.step / 2), 3, 60);
+    const hr = parseInt((await engW.recognize(hc)).data.text.trim(), 10);
+    let startHour = Number.isFinite(hr) && hr >= 1 && hr <= 23 ? hr : 9; if (startHour < 7) startHour += 12;
+    const hourGuessed = !(Number.isFinite(hr) && hr >= 1 && hr <= 23);
+    setStep(2, '수업 칸을 찾는 중…');
+    const blocks = findBlocks(g); setBar(0.45);
+    drawOverlay(blocks);
+    setStep(3, `글자를 읽는 중… (0 / ${blocks.length})`);
+    const raw = [];
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i], t = await readBlock(g, b);
+      const s = startHour + (b.y0 - g.gridTop) / g.step, e = startHour + (b.y1 - g.gridTop) / g.step;
+      raw.push({ title: t.title, room: t.room, day: g.days.length === 7 ? (b.day + 6) % 7 : b.day, start: clock(s), end: clock(e), unsure: b.cut || !t.title || t.unsure, timeUnsure: b.cut || hourGuessed });
+      $('status').textContent = `글자를 읽는 중… (${i + 1} / ${blocks.length})`; setBar(0.45 + 0.5 * (i + 1) / blocks.length);
+    }
+    setStep(4, '같은 수업을 합치는 중…');
+    // 시간이 같고 이름이 거의 같으면(글자 인식 오차) 같은 수업으로 합치기
+    const groups = [];
+    for (const r of raw) {
+      const n = r.title.replace(/\s/g, '');
+      const gp = groups.find((x) => x.start === r.start && x.end === r.end && similar(x.norm, n));
+      if (gp) { gp.days.add(r.day); gp.titles.push(r.title); gp.rooms.push(r.room); gp.unsure ||= r.unsure; gp.timeUnsure ||= r.timeUnsure; }
+      else groups.push({ norm: n, titles: [r.title], days: new Set([r.day]), start: r.start, end: r.end, rooms: [r.room], unsure: r.unsure, timeUnsure: r.timeUnsure });
+    }
+    const mostCommon = (arr) => { const cnt = {}; arr.filter(Boolean).forEach((x) => { cnt[x] = (cnt[x] || 0) + 1; }); return Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || ''; };
+    classes = groups.map((m) => ({
+      title: mostCommon(m.titles), days: [...m.days].sort().map((i) => DAYS[i]).join(''), time: `${m.start}-${m.end}`, room: mostCommon(m.rooms),
+      unsure: m.unsure || new Set(m.titles).size > 1 || new Set(m.rooms.filter(Boolean)).size > 1, timeUnsure: m.timeUnsure,
+    }));
+    renderRows(); setBar(1); setStep(5, `수업 ${classes.length}개를 찾았어요. 표에서 확인하고 고쳐 주세요.`);
+    $('geo').textContent = `요일 ${g.days.length}열 · ${startHour}시 시작${hourGuessed ? '(추정)' : ''} · 1시간 = ${g.step}px`;
+    $('debug').textContent = JSON.stringify({ size: [g.W, g.H], background: g.bg, timeColumn: g.tcol, dayColumns: g.days, gridTop: g.gridTop, gridBottom: g.gridBot, hourPx: g.step, startHour, blocks: blocks.length }, null, 1);
+  } catch (err) {
+    setStep(-1); $('status').textContent = `인식하지 못했어요: ${err.message || err} — 시간표 칸이 모두 보이게 캡처했는지 확인해 주세요.`;
+  }
+}
+function drawOverlay(blocks) {
+  const c = $('view'), cx = c.getContext('2d'); cx.lineWidth = Math.max(3, c.width / 260); cx.strokeStyle = '#0BD4C0';
+  for (const b of blocks) { cx.setLineDash(b.cut ? [12, 8] : []); cx.strokeRect(b.x0 + 3, b.y0 + 2, b.x1 - b.x0 - 6, b.y1 - b.y0 - 4); }
+  cx.setLineDash([]);
+}
+
+/* ── 결과 표 · 내보내기 ── */
+function renderRows() {
+  const tb = $('rows');
+  $('count').textContent = classes.length ? `수업 ${classes.length}개` : '찾은 수업 없음';
+  if (!classes.length) { tb.innerHTML = '<tr><td colspan="5" class="small" style="padding:18px 6px">아직 결과가 없어요.</td></tr>'; updateOut(); return; }
+  tb.innerHTML = classes.map((c, i) => `<tr class="${c.unsure || c.timeUnsure ? 'unsure' : ''}">
+    <td data-l="강의명"><input data-i="${i}" data-k="title" value="${esc(c.title)}" class="${c.unsure ? 'flag' : ''}" aria-label="강의명"></td>
+    <td data-l="요일"><input data-i="${i}" data-k="days" value="${esc(c.days)}" aria-label="요일"></td>
+    <td data-l="시간"><input data-i="${i}" data-k="time" value="${esc(c.time)}" class="${c.timeUnsure ? 'flag' : ''}" aria-label="시간"></td>
+    <td data-l="강의실"><input data-i="${i}" data-k="room" value="${esc(c.room)}" class="${c.unsure ? 'flag' : ''}" aria-label="강의실"></td>
+    <td class="x"><button type="button" data-del="${i}" aria-label="이 수업 지우기">×</button></td></tr>`).join('');
+  updateOut();
+}
+function updateOut() {
+  const ok = classes.filter((c) => c.title.trim());
+  $('outText').value = ok.map((c) => [c.title.trim(), c.days.trim(), c.time.trim(), c.room.trim()].filter(Boolean).join(' ')).join('\n');
+  $('copyText').disabled = $('copyCsv').disabled = $('toApp').disabled = !ok.length;
+  $('toApp').textContent = ok.length ? `수업 ${ok.length}개 앱에 넣기` : '앱에 넣기';
+}
+const csv = () => { const q = (s) => /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; return ['강의명,요일,시작,종료,강의실', ...classes.filter((c) => c.title.trim()).map((c) => { const [s, e] = c.time.split('-'); return [c.title, c.days, s, e, c.room].map((v) => q((v || '').trim())).join(','); })].join('\n'); };
+async function copy(text, btn) { const old = btn.textContent; try { await navigator.clipboard.writeText(text); btn.textContent = '복사했어요'; } catch { $('outText').select(); btn.textContent = '선택됨 · 길게 눌러 복사'; } setTimeout(() => { btn.textContent = old; }, 1800); }
+
+$('rows').addEventListener('input', (e) => { const t = e.target; if (t.dataset.k) { classes[+t.dataset.i][t.dataset.k] = t.value; updateOut(); } });
+$('rows').addEventListener('click', (e) => { const i = e.target.dataset?.del; if (i !== undefined) { classes.splice(+i, 1); renderRows(); } });
+$('add').addEventListener('click', () => { classes.push({ title: '', days: '', time: '09:00-10:15', room: '', unsure: true }); renderRows(); });
+$('copyText').addEventListener('click', (e) => copy($('outText').value, e.currentTarget));
+$('copyCsv').addEventListener('click', (e) => copy(csv(), e.currentTarget));
+$('toApp').addEventListener('click', () => {
+  const msg = JSON.stringify({ type: 'timetable', text: $('outText').value });
+  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(msg); else copy($('outText').value, $('toApp'));
+});
+if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
+$('file').addEventListener('change', (e) => { const f = e.target.files?.[0]; if (f) run(f); });
+const drop = $('drop');
+['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', (e) => { const f = e.dataTransfer?.files?.[0]; if (f) run(f); });
+}
+</script>
+</body>
+</html>
